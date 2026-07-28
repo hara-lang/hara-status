@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hara Status</title>
+<style>
+  body { margin: 0; background: #060b12; color: #e8f6f8; font: 16px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  main { max-width: 1000px; margin: 0 auto; padding: 48px 24px; }
+  h1 { margin: 0; color: #62f5e6; } .muted { color: #94a8ad; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px; margin-top:28px; }
+  .card { border:1px solid #23383d; padding:16px; background:#09131b; } .healthy { border-color:#32d583; }
+  .unhealthy { border-color:#ff477e; } .pending { border-color:#f4c95d; } .unknown { border-color:#65757b; }
+  a { color:#62f5e6; } .workflow { display:flex; justify-content:space-between; gap:12px; padding:8px 0; border-top:1px solid #1d3035; font-size:13px; }
+</style>
+<main>
+  <p class="muted">HARA / PUBLIC BUILD HEALTH</p>
+  <h1 id="health">Loading status…</h1>
+  <p class="muted" id="updated"></p>
+  <section class="grid" id="repos"></section>
+</main>
+<script>
+  const health = document.querySelector('#health'), updated = document.querySelector('#updated'), repos = document.querySelector('#repos');
+  fetch('./status.json').then(r => r.json()).then(s => {
+    health.textContent = s.health.toUpperCase();
+    updated.textContent = `Updated ${new Date(s.updatedAt).toLocaleString()}`;
+    repos.innerHTML = s.repositories.map(r => `<article class="card ${r.health}"><strong>${r.fullName}</strong><p>${r.health}</p>${r.workflows.map(w => `<div class="workflow"><span>${w.name}</span><a href="${w.url || '#'}">${w.conclusion || w.state}</a></div>`).join('')}</article>`).join('');
+  }).catch(() => health.textContent = 'STATUS UNAVAILABLE');
+</script>
+</html>

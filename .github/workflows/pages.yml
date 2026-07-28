@@ -1,0 +1,51 @@
+name: Publish status
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/5 * * * *'
+  push:
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build public status data
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const bad = new Set(['failure', 'timed_out', 'cancelled', 'action_required']);
+            const pending = new Set(['queued', 'in_progress', 'pending', 'requested', 'waiting']);
+            const healthOf = (workflows) => !workflows.length ? 'unknown'
+              : workflows.some((w) => bad.has(w.conclusion)) ? 'unhealthy'
+              : workflows.some((w) => pending.has(w.state)) ? 'pending' : 'healthy';
+            const repos = await github.paginate(github.rest.repos.listForOrg, { org: 'hara-lang', type: 'public', per_page: 100 });
+            const repositories = [];
+            for (const repo of repos.filter((repo) => !repo.archived)) {
+              const { data: { workflows } } = await github.rest.actions.listRepoWorkflows({ owner: 'hara-lang', repo: repo.name, per_page: 100 });
+              const items = [];
+              for (const workflow of workflows.filter((workflow) => workflow.state === 'active')) {
+                const { data: { workflow_runs } } = await github.rest.actions.listWorkflowRuns({ owner: 'hara-lang', repo: repo.name, workflow_id: workflow.id, branch: repo.default_branch, per_page: 1 });
+                const run = workflow_runs[0];
+                items.push({ name: workflow.name, state: run?.status || 'unknown', conclusion: run?.conclusion || null, url: run?.html_url || null });
+              }
+              repositories.push({ fullName: repo.full_name, health: healthOf(items), workflows: items });
+            }
+            const status = { updatedAt: new Date().toISOString(), health: healthOf(repositories.flatMap((repo) => repo.workflows)), repositories };
+            await require('fs').promises.writeFile('site/status.json', JSON.stringify(status));
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
