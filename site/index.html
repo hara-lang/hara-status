@@ -10,7 +10,7 @@
   .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px; margin-top:28px; }
   .card { border:1px solid #23383d; padding:16px; background:#09131b; } .healthy { border-color:#32d583; }
   .unhealthy { border-color:#ff477e; } .pending { border-color:#f4c95d; } .unknown { border-color:#65757b; }
-  a { color:#62f5e6; } .workflow { display:flex; justify-content:space-between; gap:12px; padding:8px 0; border-top:1px solid #1d3035; font-size:13px; }
+  a { color:#62f5e6; } .links { display:flex; gap:12px; margin:8px 0 12px; font-size:13px; } .workflow { display:flex; justify-content:space-between; gap:12px; padding:8px 0; border-top:1px solid #1d3035; font-size:13px; }
 </style>
 <main>
   <p class="muted">HARA / PUBLIC BUILD HEALTH</p>
@@ -23,7 +23,7 @@
   fetch('./status.json').then(r => r.json()).then(s => {
     health.textContent = s.health.toUpperCase();
     updated.textContent = `Updated ${new Date(s.updatedAt).toLocaleString()}`;
-    repos.innerHTML = s.repositories.map(r => `<article class="card ${r.health}"><strong>${r.fullName}</strong><p>${r.health}</p>${r.workflows.map(w => `<div class="workflow"><span>${w.name}</span><a href="${w.url || '#'}">${w.conclusion || w.state}</a></div>`).join('')}</article>`).join('');
+    repos.innerHTML = s.repositories.map(r => `<article class="card ${r.health}"><strong>${r.fullName}</strong><p>${r.health}</p><nav class="links"><a href="${r.repositoryUrl}">Repository</a>${r.siteUrl ? `<a href="${r.siteUrl}">Site / docs</a>` : ''}</nav>${r.workflows.map(w => `<div class="workflow"><span>${w.name}</span><a href="${w.url || '#'}">${w.conclusion || w.state}</a></div>`).join('')}</article>`).join('');
   }).catch(() => health.textContent = 'STATUS UNAVAILABLE');
 </script>
 </html>

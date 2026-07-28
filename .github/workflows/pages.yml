@@ -28,6 +28,13 @@ jobs:
           script: |
             const bad = new Set(['failure', 'timed_out', 'cancelled', 'action_required']);
             const pending = new Set(['queued', 'in_progress', 'pending', 'requested', 'waiting']);
+            const deployedSites = {
+              hara: 'https://www.hara-lang.org/',
+              'hara-docs': 'https://docs.hara-lang.org/',
+              'hara-cli': 'https://cli.hara-lang.org/',
+              'hara-playground': 'https://playground.hara-lang.org/',
+              'hara-status': 'https://status.hara-lang.org/'
+            };
             const healthOf = (workflows) => !workflows.length ? 'unknown'
               : workflows.some((w) => bad.has(w.conclusion)) ? 'unhealthy'
               : workflows.some((w) => pending.has(w.state)) ? 'pending' : 'healthy';
@@ -41,7 +48,8 @@ jobs:
                 const run = workflow_runs[0];
                 items.push({ name: workflow.name, state: run?.status || 'unknown', conclusion: run?.conclusion || null, url: run?.html_url || null });
               }
-              repositories.push({ fullName: repo.full_name, health: healthOf(items), workflows: items });
+              const siteUrl = deployedSites[repo.name] || repo.homepage || (repo.has_pages ? `https://hara-lang.github.io/${repo.name}/` : null);
+              repositories.push({ fullName: repo.full_name, repositoryUrl: repo.html_url, siteUrl, health: healthOf(items), workflows: items });
             }
             const status = { updatedAt: new Date().toISOString(), health: healthOf(repositories.flatMap((repo) => repo.workflows)), repositories };
             await require('fs').promises.writeFile('site/status.json', JSON.stringify(status));
