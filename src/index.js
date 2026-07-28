@@ -35,9 +35,10 @@ async function appJwt(env) {
   return `${head}.${body}.${base64url(new Uint8Array(signature))}`;
 }
 
-async function github(url, token) {
+async function github(url, token, init = {}) {
   const response = await fetch(`https://api.github.com${url}`, {
-    headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "x-github-api-version": "2022-11-28", "user-agent": "hara-status" }
+    ...init,
+    headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "x-github-api-version": "2022-11-28", "user-agent": "hara-status", ...(init.headers ?? {}) }
   });
   if (!response.ok) throw new Error(`GitHub ${response.status}: ${await response.text()}`);
   return response.json();
@@ -48,7 +49,7 @@ async function installationToken(env) {
   const installations = await github("/app/installations", jwt);
   const installation = installations.find((item) => item.account?.login === env.GITHUB_ORG);
   if (!installation) throw new Error(`GitHub App is not installed on ${env.GITHUB_ORG}`);
-  const issued = await github(`/app/installations/${installation.id}/access_tokens`, jwt);
+  const issued = await github(`/app/installations/${installation.id}/access_tokens`, jwt, { method: "POST" });
   return issued.token;
 }
 
@@ -104,6 +105,78 @@ async function publicStatus(env) {
   return { updatedAt: now(), health: healthOf(values.flatMap((item) => item.workflows)), repositories: values };
 }
 
+function cookie(request, name) {
+  return request.headers.get("cookie")?.split(/;\s*/).find((part) => part.startsWith(`${name}=`))?.slice(name.length + 1);
+}
+
+function bytes(value) { return new TextEncoder().encode(value); }
+function fromBase64url(value) {
+  const padded = value.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat((4 - value.length % 4) % 4);
+  return Uint8Array.from(atob(padded), (char) => char.charCodeAt(0));
+}
+
+async function hmac(value, secret) {
+  const key = await crypto.subtle.importKey("raw", bytes(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return base64url(new Uint8Array(await crypto.subtle.sign("HMAC", key, bytes(value))));
+}
+
+async function signed(value, secret) { return `${value}.${await hmac(value, secret)}`; }
+async function verified(value, secret) {
+  if (!value) return null;
+  const split = value.lastIndexOf(".");
+  if (split < 1) return null;
+  const raw = value.slice(0, split), supplied = value.slice(split + 1), expected = await hmac(raw, secret);
+  if (supplied.length !== expected.length) return null;
+  let mismatch = 0; for (let i = 0; i < expected.length; i++) mismatch |= supplied.charCodeAt(i) ^ expected.charCodeAt(i);
+  return mismatch === 0 ? raw : null;
+}
+
+async function aesKey(secret) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes(secret));
+  return crypto.subtle.importKey("raw", digest, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+async function encrypt(value, secret) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await aesKey(secret), bytes(value));
+  return `${base64url(iv)}.${base64url(new Uint8Array(ciphertext))}`;
+}
+async function decrypt(value, secret) {
+  const [iv, ciphertext] = value.split(".");
+  if (!iv || !ciphertext) throw new Error("invalid encrypted session");
+  return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64url(iv) }, await aesKey(secret), fromBase64url(ciphertext)));
+}
+
+function sessionCookie(value) { return `hara_status_session=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=28800`; }
+function expiredCookie(name) { return `${name}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`; }
+
+async function session(request, env) {
+  if (!env.SESSION_ENCRYPTION_KEY) return null;
+  const id = await verified(cookie(request, "hara_status_session"), env.SESSION_ENCRYPTION_KEY);
+  if (!id) return null;
+  const row = await env.DB.prepare("SELECT id, github_login, access_token FROM sessions WHERE id = ? AND expires_at > ?").bind(id, now()).first();
+  if (!row) return null;
+  try { return { ...row, token: await decrypt(row.access_token, env.SESSION_ENCRYPTION_KEY) }; } catch { return null; }
+}
+
+async function privateStatus(request, env) {
+  const active = await session(request, env);
+  if (!active) return json({ error: "sign in required" }, { status: 401 });
+  const rows = await env.DB.prepare(`SELECT r.id, r.full_name, w.workflow_id, w.workflow_name, w.state, w.conclusion, w.run_url, w.started_at, w.completed_at
+    FROM repositories r LEFT JOIN workflow_status w ON r.id = w.repository_id WHERE r.is_private = 1 AND r.archived = 0 ORDER BY r.full_name, w.workflow_name`).all();
+  const allowed = new Set();
+  await Promise.all(rows.results.filter((row, index, all) => index === 0 || all[index - 1].id !== row.id).map(async (row) => {
+    try { await github(`/repos/${row.full_name}`, active.token); allowed.add(row.id); } catch { /* user cannot see this repository */ }
+  }));
+  const repositories = new Map();
+  for (const row of rows.results.filter((row) => allowed.has(row.id))) {
+    const item = repositories.get(row.id) ?? { id: row.id, fullName: row.full_name, workflows: [] };
+    if (row.workflow_id != null) item.workflows.push({ id: row.workflow_id, name: row.workflow_name, state: row.state, conclusion: row.conclusion, url: row.run_url, startedAt: row.started_at, completedAt: row.completed_at });
+    repositories.set(row.id, item);
+  }
+  const values = [...repositories.values()].map((item) => ({ ...item, health: healthOf(item.workflows) }));
+  return json({ githubLogin: active.github_login, repositories: values });
+}
+
 function page() {
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hara Status</title><style>body{margin:0;background:#060b12;color:#e8f6f8;font:16px ui-monospace,monospace}main{max-width:1000px;margin:0 auto;padding:48px 24px}h1{margin:0;color:#62f5e6}.muted{color:#94a8ad}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:28px}.card{border:1px solid #23383d;padding:16px;background:#09131b}.healthy{border-color:#32d583}.unhealthy{border-color:#ff477e}.pending{border-color:#f4c95d}.unknown{border-color:#65757b}a{color:#62f5e6}.workflow{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid #1d3035;font-size:13px}</style><main><p class="muted">HARA / BUILD HEALTH</p><h1 id="health">Loading status…</h1><p class="muted" id="updated"></p><p><a href="/auth/github/start">Sign in with GitHub</a> to view private Hara projects you can access.</p><section class="grid" id="repos"></section></main><script>fetch('/api/public/status').then(r=>r.json()).then(s=>{health.textContent=s.health.toUpperCase();updated.textContent='Updated '+new Date(s.updatedAt).toLocaleString();repos.innerHTML=s.repositories.map(r=>'<article class="card '+r.health+'"><strong>'+r.fullName+'</strong><p>'+r.health+'</p>'+r.workflows.map(w=>'<div class="workflow"><span>'+w.name+'</span><a href="'+(w.url||'#')+'">'+(w.conclusion||w.state)+'</a></div>').join('')+'</article>').join('')}).catch(e=>health.textContent='STATUS UNAVAILABLE')</script>`;
 }
@@ -127,16 +200,36 @@ export default {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/") return text(page());
     if (request.method === "GET" && url.pathname === "/api/public/status") return json(await publicStatus(env));
+    if (request.method === "GET" && url.pathname === "/api/private/status") return privateStatus(request, env);
     if (request.method === "POST" && url.pathname === "/webhooks/github") {
       if (!(await verifyWebhook(request, env))) return json({ error: "invalid webhook signature" }, { status: 401 });
       ctx.waitUntil(reconcile(env)); return json({ accepted: true }, { status: 202 });
     }
     if (request.method === "GET" && url.pathname === "/auth/github/start") {
+      if (!env.SESSION_ENCRYPTION_KEY || !env.GITHUB_CLIENT_SECRET) return text("GitHub login is not enabled yet.", { status: 503 });
       const state = crypto.randomUUID();
       const redirect = `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(env.GITHUB_CLIENT_ID)}&state=${encodeURIComponent(state)}&redirect_uri=${encodeURIComponent(`${url.origin}/auth/github/callback`)}`;
-      return new Response(null, { status: 302, headers: { location: redirect, "set-cookie": stateCookie(state) } });
+      return new Response(null, { status: 302, headers: { location: redirect, "set-cookie": stateCookie(await signed(state, env.SESSION_ENCRYPTION_KEY)) } });
     }
-    if (request.method === "GET" && url.pathname === "/auth/github/callback") return text("GitHub App login is configured. Add GITHUB_CLIENT_SECRET and session encryption secrets before enabling private status sessions.", { status: 501 });
+    if (request.method === "GET" && url.pathname === "/auth/github/callback") {
+      const state = await verified(cookie(request, "github_state"), env.SESSION_ENCRYPTION_KEY ?? "");
+      if (!state || state !== url.searchParams.get("state") || !url.searchParams.get("code")) return text("Invalid GitHub login state.", { status: 400 });
+      const exchanged = await fetch("https://github.com/login/oauth/access_token", { method: "POST", headers: { accept: "application/json", "content-type": "application/json" }, body: JSON.stringify({ client_id: env.GITHUB_CLIENT_ID, client_secret: env.GITHUB_CLIENT_SECRET, code: url.searchParams.get("code"), redirect_uri: `${url.origin}/auth/github/callback` }) });
+      const oauth = await exchanged.json();
+      if (!exchanged.ok || !oauth.access_token) return text("GitHub login could not be completed.", { status: 502 });
+      const user = await github("/user", oauth.access_token);
+      const id = crypto.randomUUID(), expires = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString();
+      await env.DB.prepare("INSERT INTO sessions (id, github_login, access_token, expires_at, created_at) VALUES (?, ?, ?, ?, ?)").bind(id, user.login, await encrypt(oauth.access_token, env.SESSION_ENCRYPTION_KEY), expires, now()).run();
+      const headers = new Headers({ location: "/" });
+      headers.append("set-cookie", sessionCookie(await signed(id, env.SESSION_ENCRYPTION_KEY)));
+      headers.append("set-cookie", expiredCookie("github_state"));
+      return new Response(null, { status: 302, headers });
+    }
+    if (request.method === "POST" && url.pathname === "/auth/logout") {
+      const id = await verified(cookie(request, "hara_status_session"), env.SESSION_ENCRYPTION_KEY ?? "");
+      if (id) await env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(id).run();
+      return new Response(null, { status: 204, headers: { "set-cookie": expiredCookie("hara_status_session") } });
+    }
     return json({ error: "not found" }, { status: 404 });
   },
   async scheduled(_event, env, ctx) { ctx.waitUntil(reconcile(env)); }
