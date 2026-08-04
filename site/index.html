@@ -1,7 +1,26 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Live public deployment and workflow health across Hara.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Hara Status">
+<meta property="og:title" content="Hara Status — public build health">
+<meta property="og:description" content="Live public deployment and workflow health across Hara.">
+<meta property="og:url" content="https://status.hara-lang.org/">
+<meta property="og:image" content="https://status.hara-lang.org/og-hara-status.jpg">
+<meta property="og:image:secure_url" content="https://status.hara-lang.org/og-hara-status.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="3840">
+<meta property="og:image:height" content="2016">
+<meta property="og:image:alt" content="Hara Status — public build health">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Hara Status — public build health">
+<meta name="twitter:description" content="Live public deployment and workflow health across Hara.">
+<meta name="twitter:image" content="https://status.hara-lang.org/og-hara-status.jpg">
+<meta name="twitter:image:alt" content="Hara Status — public build health">
+<link rel="canonical" href="https://status.hara-lang.org/">
 <title>Hara Status</title>
 <style>
   body { margin: 0; background: #060b12; color: #e8f6f8; font: 16px ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -12,6 +31,8 @@
   .unhealthy { border-color:#ff477e; } .pending { border-color:#f4c95d; } .unknown { border-color:#65757b; }
   a { color:#62f5e6; } .links { display:flex; gap:12px; margin:8px 0 12px; font-size:13px; } .workflow { display:flex; justify-content:space-between; gap:12px; padding:8px 0; border-top:1px solid #1d3035; font-size:13px; }
 </style>
+</head>
+<body>
 <main>
   <p class="muted">HARA / PUBLIC BUILD HEALTH</p>
   <h1 id="health">Loading status…</h1>
@@ -26,4 +47,5 @@
     repos.innerHTML = s.repositories.map(r => `<article class="card ${r.health}"><strong>${r.fullName}</strong><p>${r.health}</p><nav class="links"><a href="${r.repositoryUrl}">Repository</a>${r.siteUrl ? `<a href="${r.siteUrl}">Site / docs</a>` : ''}</nav>${r.workflows.map(w => `<div class="workflow"><span>${w.name}</span><a href="${w.url || '#'}">${w.conclusion || w.state}</a></div>`).join('')}</article>`).join('');
   }).catch(() => health.textContent = 'STATUS UNAVAILABLE');
 </script>
+</body>
 </html>
