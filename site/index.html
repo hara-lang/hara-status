@@ -30,6 +30,7 @@
   .card { border:1px solid #23383d; padding:16px; background:#09131b; } .healthy { border-color:#32d583; }
   .unhealthy { border-color:#ff477e; } .pending { border-color:#f4c95d; } .unknown { border-color:#65757b; }
   a { color:#62f5e6; } .links { display:flex; gap:12px; margin:8px 0 12px; font-size:13px; } .workflow { display:flex; justify-content:space-between; gap:12px; padding:8px 0; border-top:1px solid #1d3035; font-size:13px; }
+  footer { max-width:1000px; display:flex; justify-content:space-between; gap:12px; margin:0 auto; padding:24px; border-top:1px solid #1d3035; color:#94a8ad; font-size:13px; }
 </style>
 </head>
 <body>
@@ -39,6 +40,10 @@
   <p class="muted" id="updated"></p>
   <section class="grid" id="repos"></section>
 </main>
+<footer>
+  <a href="https://opensource.greenways.ai/open-source/">A Greenways Open Source Project</a>
+  <a href="https://github.com/hara-lang/hara-status/blob/main/LICENSE">Apache-2.0</a>
+</footer>
 <script>
   const health = document.querySelector('#health'), updated = document.querySelector('#updated'), repos = document.querySelector('#repos');
   fetch('./status.json').then(r => r.json()).then(s => {
