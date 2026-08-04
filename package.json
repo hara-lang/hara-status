@@ -1,4 +1,5 @@
 {
   "name": "hara-status",
-  "private": true
+  "private": true,
+  "license": "Apache-2.0"
 }
